@@ -38,7 +38,7 @@ checks and use the same commands.
 | Name | Model | Runs through | What you need |
 |---|---|---|---|
 | `sol-codex` (the default) | GPT-6.2 Sol | the [Codex CLI](https://github.com/openai/codex) | `codex login`, with a ChatGPT plan or an API key |
-| `deepseek-opencode` | DeepSeek V4.1 Flash | [OpenCode](https://opencode.ai) | an OpenCode provider that serves the model |
+| `deepseek-opencode` | DeepSeek V4.1 Flash Fast | [OpenCode](https://opencode.ai) | an OpenCode provider that serves the model |
 
 Two helpers keep the driver's context small. The built-in Explore subagent does
 the searching, and a `test-runner` subagent (Haiku 5.5) runs the tests and
@@ -56,7 +56,7 @@ A Claude-only version of the same pipeline, with an Opus typist, is in
 - The CLI for the typist you will use. You do not need both.
   - `sol-codex`: the Codex CLI, signed in with `codex login`
   - `deepseek-opencode`: OpenCode, with a provider that serves DeepSeek V4.1
-    Flash
+    Flash Fast
 
 ### 2. Install
 
@@ -450,6 +450,8 @@ Environment variables, all optional:
 |---|---|---|
 | `ENG_ORCH_TYPIST` | `sol-codex` | The typist used when the request names none |
 | `ENG_ORCH_SOL_MODEL` | `gpt-6.2-sol` | The Codex model in the `sol-codex` seat |
+| `ENG_ORCH_SOL_EFFORT` | `xhigh` | Reasoning effort supported by the selected Codex model |
+| `ENG_ORCH_SOL_SPEED` | `fast` | `fast` or `ultrafast`, subject to model support |
 | `ENG_ORCH_CODEX_VIA` | `service` | `service` runs Sol's rounds inside the Codex service (so `codex resume` follows them live), falling back to `codex exec`; `exec` always uses `codex exec` |
 | `ENG_ORCH_SELFCHECK_RETRIES` | `1` | How many times a self-check failure goes back to the typist in one round |
 | `ENG_ORCH_SELFCHECK_TIMEOUT_MIN` | `15` | How long one run of the check command may take |

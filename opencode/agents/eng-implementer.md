@@ -1,7 +1,9 @@
 ---
 description: Global implementation worker. Implements a written spec inside one git worktree, dispatched and reviewed by Claude Code (engineering-orchestrator skill). Hard denies for pushes, history rewrites, deploys, publishing, network fetches, secrets and anything outside the worktree.
 mode: primary
-model: lithosai/deepseek-ai/DeepSeek-V4.1-Flash#max
+model: lithosai/deepseek-ai/DeepSeek-V4.1-Flash-fast#max
+# 28 Nov 2026: a turn always ends with text (and so a REPORT) within 150 steps, before the 45-minute timeout.
+steps: 150
 permissions:
   # Stay inside the worktree; /tmp is the only outside location.
   - { action: external_directory, resource: "*", effect: deny }
@@ -85,4 +87,17 @@ permissions:
   - { action: shell, resource: "yarn publish*", effect: deny }
   - { action: shell, resource: "cargo publish*", effect: deny }
   - { action: shell, resource: "twine upload*", effect: deny }
+  # 30 Nov 2026: `*deploy*` also matched the repo's release tests (`python -m unittest deploy.tests...`), which the
+  # orchestrator's self-check names. Running those tests is allowed; a deploy script in the same line is still denied
+  # (the scanner checks each part of a compound command).
+  - { action: shell, resource: "*-m unittest*deploy.tests*", effect: allow }
+  # 28 Nov 2026: the live web and a stored-login vault (tinyfish) are out of reach, as the description promises.
+  - { action: shell, resource: "tinyfish*", effect: deny }
+  - { action: shell, resource: "*/tinyfish*", effect: deny }
+  # Skills: none, except the four the orchestrator's contract names at fixed steps (the last matching rule wins).
+  - { action: skill, resource: "*", effect: deny }
+  - { action: skill, resource: "principle-test-behavior-not-implementation", effect: allow }
+  - { action: skill, resource: "principle-fix-root-causes", effect: allow }
+  - { action: skill, resource: "deslop", effect: allow }
+  - { action: skill, resource: "tdd", effect: allow }
 ---
