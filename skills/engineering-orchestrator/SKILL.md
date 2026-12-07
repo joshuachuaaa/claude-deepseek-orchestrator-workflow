@@ -2,7 +2,7 @@
 name: engineering-orchestrator
 disable-model-invocation: true
 argument-hint: "[sol-codex | deepseek-opencode] <task>"
-description: Plan, build, review and accept a substantial coding task with Opus 5.5 as the working session, Fable 5.2 as architect and final sign-off (subagents), and one of two interchangeable workers (sol-codex: GPT-6.2 Sol through the Codex CLI; deepseek-opencode: DeepSeek V4.1 Flash through OpenCode) for large machine-checkable implementation. Use for implementation work in a git repository that is a new feature, module or endpoint, a refactor across several files, or roughly 150+ lines of new code. Do not use for questions, explanations, reviews of existing code, config changes, or fixes whose cause is already known.
+description: Plan, build, review and accept a substantial coding task with Opus 5.5 as the working session, Fable 5.2 as architect and final sign-off (subagents), and one of two interchangeable workers (sol-codex: GPT-6.2 Sol through the Codex CLI; deepseek-opencode: DeepSeek V4.1 Flash Fast through OpenCode) for large machine-checkable implementation. Use for implementation work in a git repository that is a new feature, module or endpoint, a refactor across several files, or roughly 150+ lines of new code. Do not use for questions, explanations, reviews of existing code, config changes, or fixes whose cause is already known.
 ---
 
 # Engineering orchestrator
@@ -26,7 +26,7 @@ description: Plan, build, review and accept a substantial coding task with Opus 
   same brief, the same gate, the same commands.
   - `sol-codex`: GPT-6.2 Sol through the Codex CLI, at xhigh effort and Codex's
     Fast speed for every round. The default.
-  - `deepseek-opencode`: DeepSeek V4.1 Flash through OpenCode, at max effort.
+  - `deepseek-opencode`: DeepSeek V4.1 Flash Fast through OpenCode, at max effort.
 
 ## Which worker
 

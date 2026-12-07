@@ -87,15 +87,18 @@ from pathlib import Path
 # two disagree; `credential` is the text looked for in `opencode auth list`.
 SOL_MODEL = os.environ.get("ENG_ORCH_SOL_MODEL", "gpt-6.2-sol")
 SOL_EFFORT = os.environ.get("ENG_ORCH_SOL_EFFORT", "xhigh")
+# $ENG_ORCH_SOL_SPEED picks the Codex speed for the Sol seat: "fast" (service tier priority, the default) or
+# "ultrafast" (checked against the model's service tiers like the others).
+SOL_SPEED = os.environ.get("ENG_ORCH_SOL_SPEED", "fast")
 WORKERS = {
     "sol-codex": dict(label="GPT-6.2 Sol" if SOL_MODEL == "gpt-6.2-sol" else SOL_MODEL, runner="codex",
-                provider="openai", model_id=SOL_MODEL, variant=SOL_EFFORT, fix_variant=SOL_EFFORT, speed="fast"),
-    "deepseek-opencode": dict(label="DeepSeek V4.1 Flash", runner="opencode", provider="lithosai",
-                     model_id="deepseek-ai/DeepSeek-V4.1-Flash", variant="max", fix_variant="max",
+                provider="openai", model_id=SOL_MODEL, variant=SOL_EFFORT, fix_variant=SOL_EFFORT, speed=SOL_SPEED),
+    "deepseek-opencode": dict(label="DeepSeek V4.1 Flash (fast)", runner="opencode", provider="lithosai",
+                     model_id="deepseek-ai/DeepSeek-V4.1-Flash-fast", variant="max", fix_variant="max",
                      agent="eng-implementer", credential="lithos"),
 }
 RUNNER_NAME = {"codex": "Codex", "opencode": "OpenCode"}
-CODEX_SPEED_IDS = {"fast": ("fast", "priority")}
+CODEX_SPEED_IDS = {"fast": ("fast", "priority"), "ultrafast": ("ultrafast",)}
 
 
 def codex_exe():
@@ -162,10 +165,10 @@ Rules:
   real outcome. Never weaken, skip or delete a test to make it pass.
 - Long-running commands: run them in the foreground with their own timeout; do not
   leave background processes behind.
-@GIT_RULE@
+@TIME_RULES@@GIT_RULE@
 - If the brief is wrong, contradictory or impossible, STOP and say so under BLOCKERS
   instead of improvising.
-
+@EXTRA_RULES@
 Finish with exactly this report:
 
 ## REPORT
@@ -174,6 +177,24 @@ Finish with exactly this report:
 ### Tests run (exact command and actual result)
 ### Deviations from the brief
 ### Blockers
+"""
+
+WORKER_TIME_RULES = """\
+- Time: the round ends after @TIMEOUT_MIN@ minutes@STEP_LIMIT@. Work not reported by then is not
+  reviewed. Spend at most 10 minutes of the round running tests.
+  Run the self-check if listed and the tests the brief names, and no others: no whole suites,
+  no PostgreSQL or Docker runs (the architect runs those) unless the brief says to, and
+  never the same slow command twice without a change in between.
+"""
+
+WORKER_SKILL_RULES = """\
+Skills (load each at its step if available; load no other skill):
+- Before writing any test the brief asks you to write: `principle-test-behavior-not-implementation`.
+- At the start of a correction round, or after a failed self-check: `principle-fix-root-causes`
+  (reproduce the failure first, then fix its cause; no guard patches).
+- When the brief is a bug fix that asks for a regression test: `tdd`.
+- Just before your REPORT: `deslop`, applied only to `git diff @BASE@..HEAD`.
+  Keep behaviour unchanged and never touch the acceptance tests while doing it.
 """
 
 REVIEW_CONTRACT = """\
@@ -430,6 +451,8 @@ def preflight_codex(typist, w, verbose):
         raise Fail(f"model {w['model_id']} does not offer effort {' or '.join(missing)} in Codex "
                    f"(it offers {', '.join(sorted(levels))}).")
     speed = w.get("speed")
+    if speed and speed not in CODEX_SPEED_IDS:
+        raise Fail(f"unknown Codex speed {speed!r} in ENG_ORCH_SOL_SPEED; choose {', '.join(CODEX_SPEED_IDS)}.")
     tiers = ({t.get("id") for t in entry.get("service_tiers") or [] if isinstance(t, dict)}
              | set(entry.get("additional_speed_tiers") or []))
     if speed and tiers and not tiers & set(CODEX_SPEED_IDS[speed]):
@@ -1208,7 +1231,19 @@ def worker_round(st, body, kind, timeout_min, fix=False, review=False):
                 f"round limit reached ({MAX_ROUNDS}) for task '{st['task']}'. Do not keep looping:\n"
                 "reassess the design, find the underlying blocker, and report to the user."
             )
-        contract = WORKER_CONTRACT.replace("@GIT_RULE@", GIT_RULE[w["runner"]])
+        time_rules = WORKER_TIME_RULES.replace("@TIMEOUT_MIN@", str(timeout_min)).replace(
+            "@STEP_LIMIT@", " or 150 steps, whichever comes first" if w["runner"] == "opencode" else "")
+        check = st.get("selfcheck")
+        check_rule = (
+            f"- When you finish, the script runs this self-check in this directory:\n    {check}\n"
+            "  Run it yourself and get exit 0 before your REPORT.\n" if check else ""
+        )
+        # Start the worker's diff after any seeded acceptance tests.
+        seeded = (st.get("tests") or {}).get("commit") or st.get("base") or "HEAD~1"
+        skills = WORKER_SKILL_RULES.replace("@BASE@", seeded)
+        contract = (WORKER_CONTRACT.replace("@TIME_RULES@", time_rules)
+                    .replace("@GIT_RULE@", GIT_RULE[w["runner"]])
+                    .replace("@EXTRA_RULES@", check_rule + "\n" + skills))
     brief = f"{contract}\n---\n# {kind} ({unit} {n}, task {st['task']})\n\n{body.strip()}\n"
     if len(brief.encode()) > MAX_BRIEF_BYTES:
         raise Fail(f"brief is {len(brief.encode())} bytes; keep it under {MAX_BRIEF_BYTES}. Split the task.")
@@ -1493,11 +1528,12 @@ def cmd_watch(a):
                             continue
                         for line in codex_event_lines(ev, wt, w["label"]):
                             print(line, flush=True)
-                    n = int(re.match(r"round-(\d+)", current.name).group(1))
-                    report = d / f"round-{n}.report.md"
-                    if n != finished and report.exists() and report.stat().st_mtime >= current.stat().st_mtime:
-                        finished = n
-                        print(f"\n== round {n} is over; waiting for the next one (Ctrl-C stops this) ==",
+                    m = re.match(r"(review|round)-(\d+)", current.name)   # reviews and rounds both
+                    key = (m.group(1), int(m.group(2))) if m else None
+                    report = d / f"{key[0]}-{key[1]}.report.md" if key else None
+                    if key and key != finished and report.exists() and report.stat().st_mtime >= current.stat().st_mtime:
+                        finished = key
+                        print(f"\n== {key[0]} {key[1]} is over; waiting for the next one (Ctrl-C stops this) ==",
                               flush=True)
                 except FileNotFoundError:   # the task was cleaned up between two looks
                     break
@@ -1522,7 +1558,9 @@ def open_round(st, body, kind):
             "reassess the design, find the underlying blocker, and report to the user."
         )
     brief, report = d / f"round-{n}.brief.md", d / f"round-{n}.report.md"
-    contract = WORKER_CONTRACT.replace("@GIT_RULE@", GIT_RULE["opencode"])   # a subagent may commit
+    contract = (WORKER_CONTRACT.replace("@TIME_RULES@", "")
+                .replace("@GIT_RULE@", GIT_RULE["opencode"])   # a subagent may commit
+                .replace("@EXTRA_RULES@", ""))
     brief.write_text(f"{contract}\n---\n# {kind} (round {n}, task {st['task']})\n\n{body.strip()}\n")
     st.update(open_round=dict(
         n=n, kind=kind, at=now(), head=git(["rev-parse", "HEAD"], st["worktree"]).stdout.strip(),
@@ -1900,6 +1938,15 @@ def cmd_fix(a):
         st["selfcheck"] = a.check.strip()
     preflight(typist_name(st.get("typist", "deepseek")))
     with Lock(Path(st["state_dir"])):
+        # 30 Nov 2026: a new stage starts a fresh OpenCode session. The brief carries everything a stage needs, and the
+        # old stages' turns (300k to 770k tokens by a task's last stage) only dilute it. A correction round and the
+        # self-check retry stay in the stage's session. Codex keeps its one session (its service resumes it).
+        w = WORKERS[typist_name(st.get("typist", "deepseek"))]
+        if a.stage and w["runner"] == "opencode" and st.get("session_id"):
+            st.setdefault("past_sessions", []).append(st["session_id"])
+            st["session_id"] = None
+            save_state(st)
+            print("note       a new stage: the worker starts a fresh OpenCode session", flush=True)
         worker_round(st, fb, kind, a.timeout, fix=not a.stage)
 
 
